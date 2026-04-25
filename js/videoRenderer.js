@@ -16,6 +16,13 @@ const VideoRenderer = {
     displayWidth: 0,
     displayHeight: 0,
     
+    // 上一次的尺寸，用于判断是否真正需要resize
+    lastDisplayWidth: 0,
+    lastDisplayHeight: 0,
+    
+    // 设备像素比
+    dpr: 1,
+    
     // 表情颜色映射
     expressionColors: {
         happy: '#e74c3c',
@@ -48,22 +55,37 @@ const VideoRenderer = {
 
     /**
      * 调整画布尺寸以匹配视频显示尺寸
+     * 只在尺寸真正变化时执行，避免ctx.scale重复叠加
      */
     resizeCanvas: function() {
-        if (!this.video || !this.canvas) return;
+        if (!this.video || !this.canvas || !this.ctx) return;
         
         // 获取视频在页面上的实际显示尺寸
         const rect = this.video.getBoundingClientRect();
-        this.displayWidth = rect.width;
-        this.displayHeight = rect.height;
+        const newWidth = rect.width;
+        const newHeight = rect.height;
         
-        // 设置画布的实际像素尺寸（考虑设备像素比）
-        const dpr = window.devicePixelRatio || 1;
-        this.canvas.width = this.displayWidth * dpr;
-        this.canvas.height = this.displayHeight * dpr;
+        // 检查尺寸是否真正变化
+        if (newWidth === this.lastDisplayWidth && newHeight === this.lastDisplayHeight) {
+            return;
+        }
         
-        // 缩放上下文以匹配显示尺寸
-        this.ctx.scale(dpr, dpr);
+        // 更新尺寸记录
+        this.displayWidth = newWidth;
+        this.displayHeight = newHeight;
+        this.lastDisplayWidth = newWidth;
+        this.lastDisplayHeight = newHeight;
+        
+        // 保存当前dpr
+        this.dpr = window.devicePixelRatio || 1;
+        
+        // 设置画布的实际像素尺寸（这会自动重置上下文，包括变换矩阵）
+        this.canvas.width = this.displayWidth * this.dpr;
+        this.canvas.height = this.displayHeight * this.dpr;
+        
+        // 重置变换矩阵为单位矩阵，然后应用dpr缩放
+        this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        this.ctx.scale(this.dpr, this.dpr);
     },
 
     /**
@@ -295,24 +317,32 @@ const VideoRenderer = {
         const FaceDetection = window.FaceDetection;
         if (!FaceDetection) return;
         
-        // 优先级：张嘴 > 惊讶 > 笑 > 其他
-        if (isMouthOpen) {
-            // 张嘴时绘制汉堡
-            const mouthPosition = FaceDetection.getMouthPosition(landmarks);
-            if (mouthPosition) {
-                this.drawBurger(mouthPosition);
-            }
-        } else if (dominantExpression === 'surprised') {
-            // 惊讶时绘制爆炸头
+        // 多个效果可以同时显示，按照层级顺序绘制：
+        // 1. 爆炸头（最底层，在头上）
+        // 2. 墨镜（中间层，在脸上）
+        // 3. 汉堡（最上层，在嘴里）
+        
+        // 惊讶时绘制爆炸头
+        if (dominantExpression === 'surprised') {
             const headPosition = FaceDetection.getHeadTopPosition(detection.detection, landmarks);
             if (headPosition) {
                 this.drawAfro(headPosition);
             }
-        } else if (isSmiling || dominantExpression === 'happy') {
-            // 笑的时候绘制墨镜
+        }
+        
+        // 笑的时候绘制墨镜
+        if (isSmiling || dominantExpression === 'happy') {
             const eyesPosition = FaceDetection.getEyesPosition(landmarks);
             if (eyesPosition) {
                 this.drawSunglasses(eyesPosition);
+            }
+        }
+        
+        // 张嘴时绘制汉堡
+        if (isMouthOpen) {
+            const mouthPosition = FaceDetection.getMouthPosition(landmarks);
+            if (mouthPosition) {
+                this.drawBurger(mouthPosition);
             }
         }
     },
